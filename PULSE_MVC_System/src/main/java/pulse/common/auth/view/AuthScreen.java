@@ -40,6 +40,7 @@ import pulse.common.view.UiTask;
  * There is NO role dropdown on Sign in: the role is read from the database after the password check.
  * Call path: onSignInClicked() -> AuthController.signIn(email, password) -> User.findByEmail(...)
  */
+
 public class AuthScreen extends JPanel {
     private final AuthController controller = new AuthController();
     private final Consumer<User> onSignedIn;
