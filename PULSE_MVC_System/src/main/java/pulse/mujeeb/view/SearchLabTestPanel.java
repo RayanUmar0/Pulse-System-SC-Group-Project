@@ -61,7 +61,7 @@ public class SearchLabTestPanel extends BasePanel {
 
         bookForm.addFull(details);
         bookForm.addField("date", "Test date", true, date, "Today or later (YYYY-MM-DD)");
-        bookForm.addField("time", "Test time", true, time, "Laboratory hours 08:00 to 20:00");
+        bookForm.addField("time", "Test time", true, time, "Laboratory hours 08:00 to 20:00 (last booking 19:59)");
         book.setEnabled(false);
         book.addActionListener(event -> onBookClicked());
         JButton past = UiFactory.secondaryButton("View past records");

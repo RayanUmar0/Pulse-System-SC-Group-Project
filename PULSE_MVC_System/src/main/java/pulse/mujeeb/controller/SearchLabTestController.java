@@ -58,7 +58,7 @@ public class SearchLabTestController {
     }
 
     /**
-     * Books the selected test: test must exist and be available, date today..1 year, time inside lab hours
+     * Books the selected test: test must exist and be available, date today..1 year, time 08:00..19:59 (lab closes 20:00)
      * and not already past, and the same test is not booked twice on the same day.
      */
     public Result<Long> bookTest(long testId, LocalDate dateInput, LocalTime timeInput) {
@@ -67,8 +67,9 @@ public class SearchLabTestController {
         if (testId <= 0) return Result.fail("Select a lab test in the results first.");
         LocalDate date = Validator.requireTodayOrFuture(dateInput, "date", "Test date", errors);
         if (timeInput == null) errors.put("time", "Test time is required.");
-        else if (timeInput.isBefore(LAB_OPENS) || timeInput.isAfter(LAB_CLOSES)) {
-            errors.put("time", "Laboratories are open from 08:00 to 20:00.");
+        else if (timeInput.isBefore(LAB_OPENS) || !timeInput.isBefore(LAB_CLOSES)) {
+            // Black box BVA fix: lab 20:00 par band hai, is liye last booking 19:59 (pehle 20:00 bhi accept hota tha)
+            errors.put("time", "Laboratories are open from 08:00 to 20:00. Choose a time from 08:00 to 19:59.");
         } else if (date != null && LocalDateTime.of(date, timeInput).isBefore(LocalDateTime.now())) {
             errors.put("time", "This time has already passed today. Choose a later time.");
         }
