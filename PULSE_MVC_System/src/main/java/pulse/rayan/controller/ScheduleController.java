@@ -24,6 +24,13 @@ import pulse.rayan.model.ScheduleSlot;
  */
 public class ScheduleController {
 
+    /** Clinic schedule window shared by the screen options and controller validation. */
+    public static final LocalTime OPENING_TIME = LocalTime.of(8, 0);
+    public static final LocalTime LAST_START_TIME = LocalTime.of(19, 45);
+    public static final LocalTime EARLIEST_END_TIME = LocalTime.of(8, 15);
+    public static final LocalTime CLOSING_TIME = LocalTime.of(20, 0);
+
+
     /** Step 3: show the doctor's existing schedule. */
     public Result<List<ScheduleSlot>> loadMySchedule() {
         if (!SessionContext.hasRole(Role.DOCTOR)) return Result.fail(SessionContext.NOT_ALLOWED);
@@ -118,9 +125,24 @@ public class ScheduleController {
         return slots;
     }
 
+    /** A doctor may publish slots only inside the clinic's 08:00–20:00 operating window. */
+    public static boolean isWithinClinicHours(LocalTime start, LocalTime end) {
+        return start != null && end != null
+                && !start.isBefore(OPENING_TIME) && !start.isAfter(LAST_START_TIME)
+                && !end.isBefore(EARLIEST_END_TIME) && !end.isAfter(CLOSING_TIME)
+                && end.isAfter(start);
+    }
+
     private LocalDate checkDateAndTimes(LocalDate dateInput, LocalTime start, LocalTime end, Map<String, String> errors) {
         LocalDate date = Validator.requireTodayOrFuture(dateInput, "date", "Schedule date", errors);
         boolean timesOk = Validator.requireTimeRange(start, end, "start", "end", errors);
+        if (start != null && (start.isBefore(OPENING_TIME) || start.isAfter(LAST_START_TIME))) {
+            errors.put("start", "Start time must be between 08:00 and 19:45.");
+        }
+        if (end != null && (end.isBefore(EARLIEST_END_TIME) || end.isAfter(CLOSING_TIME))) {
+            errors.put("end", "End time must be after the start and no later than 20:00.");
+        }
+        timesOk = timesOk && isWithinClinicHours(start, end);
         if (date != null && timesOk && LocalDateTime.of(date, start).isBefore(LocalDateTime.now())) {
             errors.put("start", "This start time has already passed today.");
         }

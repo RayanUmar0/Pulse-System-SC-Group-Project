@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import pulse.mujeeb.controller.UploadLabResultController;
+import pulse.mujeeb.controller.SearchLabTestController;
 import pulse.rayan.controller.ScheduleController;
 
 /** ./test.sh : small main-based tests for every Validator rule and the slot-splitting logic. */
@@ -68,6 +69,17 @@ public final class ValidatorTest {
         // times
         check("end before start", !Validator.requireTimeRange(LocalTime.of(11, 0), LocalTime.of(9, 0), "s", "e", errors()));
         check("time range ok", Validator.requireTimeRange(LocalTime.of(9, 0), LocalTime.of(11, 0), "s", "e", errors()));
+        check("clinic schedule before 08:00 rejected", !ScheduleController.isWithinClinicHours(LocalTime.of(7, 45), LocalTime.of(8, 30)));
+        check("clinic schedule can start at 08:00", ScheduleController.isWithinClinicHours(LocalTime.of(8, 0), LocalTime.of(8, 15)));
+        check("clinic schedule can end at 20:00", ScheduleController.isWithinClinicHours(LocalTime.of(19, 45), LocalTime.of(20, 0)));
+        check("clinic schedule after 20:00 rejected", !ScheduleController.isWithinClinicHours(LocalTime.of(19, 45), LocalTime.of(20, 15)));
+        check("clinic start at 20:00 rejected", !ScheduleController.isWithinClinicHours(LocalTime.of(20, 0), LocalTime.of(20, 0)));
+        // Lab booking BVA: opening is included, closing is excluded.
+        check("lab booking 07:59 rejected", !SearchLabTestController.isLabBookingTimeAllowed(LocalTime.of(7, 59)));
+        check("lab booking 08:00 accepted", SearchLabTestController.isLabBookingTimeAllowed(LocalTime.of(8, 0)));
+        check("lab booking 19:59 accepted", SearchLabTestController.isLabBookingTimeAllowed(LocalTime.of(19, 59)));
+        check("lab booking 20:00 rejected", !SearchLabTestController.isLabBookingTimeAllowed(LocalTime.of(20, 0)));
+        check("lab booking missing time rejected", !SearchLabTestController.isLabBookingTimeAllowed(null));
         // text lengths
         check("text too long rejected", Validator.requireText("x".repeat(201), "q", "Q", 2, 200, errors()) == null);
         check("optional text ok", "".equals(Validator.optionalText("   ", "q", "Q", 10, errors())));

@@ -9,6 +9,11 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import pulse.common.auth.controller.AuthController;
 import pulse.common.db.DatabaseConnection;
 import pulse.common.model.LookupItem;
@@ -39,6 +44,7 @@ import pulse.rayan.controller.AppointmentController;
 import pulse.rayan.controller.DiseaseController;
 import pulse.rayan.controller.PaymentController;
 import pulse.rayan.controller.ScheduleController;
+import pulse.rayan.model.Appointment;
 import pulse.rayan.model.BillItem;
 import pulse.rayan.model.ScheduleSlot;
 
@@ -70,6 +76,7 @@ public final class EndToEndCheck {
     private static void run() throws Exception {
         AuthController auth = new AuthController();
         String patientEmail = "e2e-patient" + STAMP + "@pulse.test";
+        String secondPatientEmail = "e2e-patient2" + STAMP + "@pulse.test";
         String doctorEmail = "e2e-doctor" + STAMP + "@pulse.test";
         String otherDoctorEmail = "e2e-doctor2" + STAMP + "@pulse.test";
         String techEmail = "e2e-tech" + STAMP + "@pulse.test";
@@ -79,6 +86,9 @@ public final class EndToEndCheck {
         check("register: invalid fields rejected", auth.register("A1", "bad", "short".toCharArray(), "x".toCharArray(), Role.PATIENT)
                 .getFieldErrors().size() >= 3);
         check("register patient", auth.register("Zz Patient", patientEmail, PASS, PASS, Role.PATIENT).isSuccess());
+        Result<Long> secondPatient = auth.register("Zz Patient Two", secondPatientEmail, PASS, PASS, Role.PATIENT);
+        check("register second patient for concurrent booking", secondPatient.isSuccess());
+        long secondPatientId = secondPatient.getData();
         check("register duplicate email rejected", auth.register("Zz Patient", patientEmail, PASS, PASS, Role.PATIENT)
                 .getFieldErrors().containsKey("email"));
         check("register doctor", auth.register("Zz Doctor", doctorEmail, PASS, PASS, Role.DOCTOR).isSuccess());
@@ -135,11 +145,11 @@ public final class EndToEndCheck {
         check("schedule: past date rejected", !schedule.addWindow(LocalDate.now().minusDays(1), LocalTime.of(9, 0), LocalTime.of(10, 0), "30", true).isSuccess());
         check("schedule: duration text rejected", !schedule.addWindow(tomorrow, LocalTime.of(9, 0), LocalTime.of(10, 0), "abc", true).isSuccess());
         check("schedule: duration below 10 rejected", !schedule.addWindow(tomorrow, LocalTime.of(9, 0), LocalTime.of(10, 0), "5", true).isSuccess());
+        check("schedule: before clinic opening rejected", !schedule.addWindow(tomorrow, LocalTime.of(7, 45), LocalTime.of(8, 45), "30", true).isSuccess());
+        check("schedule: after clinic closing rejected", !schedule.addWindow(tomorrow, LocalTime.of(19, 15), LocalTime.of(20, 15), "30", true).isSuccess());
         Result<Integer> window = schedule.addWindow(tomorrow, LocalTime.of(9, 0), LocalTime.of(11, 0), "30", true);
         check("schedule: 09:00-11:00 / 30 = 4 slots", window.isSuccess() && window.getData() == 4);
         check("schedule: overlap refused", !schedule.addWindow(tomorrow, LocalTime.of(10, 0), LocalTime.of(12, 0), "30", true).isSuccess());
-        boolean todaySlot = LocalTime.now().isBefore(LocalTime.of(23, 0));
-        if (todaySlot) check("schedule: today's late slot", schedule.addWindow(LocalDate.now(), LocalTime.of(23, 15), LocalTime.of(23, 45), "30", true).isSuccess());
 
         // ---------- Patient: profile, search doctor, book, pay ----------
         check("patient signs in", auth.signIn(patientEmail, PASS).isSuccess());
@@ -164,25 +174,81 @@ public final class EndToEndCheck {
         check("search doctor: invalid fee rejected", search.searchDoctors(0, "", "", "abc", false).getFieldErrors().containsKey("fee"));
         check("search doctor: nothing found message", search.searchDoctors(specialtyId, "", "Nobody", "", false).getData().isEmpty());
         AppointmentController appointments = new AppointmentController();
+        Result<Long> blankAppointment = appointments.bookSlot(0, "ONLINE", "");
+        check("book: empty form is rejected with field feedback", !blankAppointment.isSuccess()
+                && blankAppointment.getFieldErrors().containsKey("slot"));
         List<ScheduleSlot> free = appointments.loadFreeSlots(doctorId, specialtyId).getData();
-        check("book: free slots listed", free.size() == (todaySlot ? 5 : 4));
+        check("book: free slots listed", free.size() == 4);
         long tomorrowSlot = 0;
-        long todaySlotId = 0;
+        long concurrentSlot = 0;
+        long anotherTimeSlot = 0;
+        long diagnosisSlot = 0;
         for (ScheduleSlot s : free) {
-            if (s.getDate().equals(tomorrow) && tomorrowSlot == 0) tomorrowSlot = s.getId();
-            if (s.getDate().equals(LocalDate.now())) todaySlotId = s.getId();
+            if (s.getDate().equals(tomorrow)) {
+                if (tomorrowSlot == 0) tomorrowSlot = s.getId();
+                else if (concurrentSlot == 0) concurrentSlot = s.getId();
+                else if (anotherTimeSlot == 0) anotherTimeSlot = s.getId();
+                else if (diagnosisSlot == 0) diagnosisSlot = s.getId();
+            }
         }
         Result<Long> booked = appointments.bookSlot(tomorrowSlot, "ONLINE", "headache");
         check("book: appointment confirmed", booked.isSuccess());
         check("book: same slot again -> no longer available", appointments.bookSlot(tomorrowSlot, "ONLINE", "").getMessage().contains("no longer available"));
-        Result<Long> bookedToday = todaySlotId > 0 ? appointments.bookSlot(todaySlotId, "ONLINE", "fever") : null;
-        if (bookedToday != null) check("book: today's online appointment", bookedToday.isSuccess());
+        check("book: another patient can book a different time slot",
+                Appointment.book(secondPatientId, anotherTimeSlot, "PHYSICAL", "different time") > 0);
+        Result<Long> diagnosisBooking = appointments.bookSlot(diagnosisSlot, "ONLINE", "e2e diagnosis");
+        check("book: another distinct slot can be booked for online diagnosis", diagnosisBooking.isSuccess());
+
+        // Two distinct patients hit the same slot together. The transaction lock and DB unique key must allow one only.
+        final long racedSlotId = concurrentSlot;
+        CountDownLatch readyToRace = new CountDownLatch(2);
+        CountDownLatch startRace = new CountDownLatch(1);
+        ExecutorService racers = Executors.newFixedThreadPool(2);
+        try {
+            Future<Long> firstRace = racers.submit(() -> {
+                readyToRace.countDown();
+                if (!startRace.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Race start timed out");
+                return Appointment.book(patientId, racedSlotId, "PHYSICAL", "concurrency check");
+            });
+            Future<Long> secondRace = racers.submit(() -> {
+                readyToRace.countDown();
+                if (!startRace.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Race start timed out");
+                return Appointment.book(secondPatientId, racedSlotId, "PHYSICAL", "concurrency check");
+            });
+            boolean bothReady = readyToRace.await(5, TimeUnit.SECONDS);
+            startRace.countDown();
+            long firstRaceId = firstRace.get(10, TimeUnit.SECONDS);
+            long secondRaceId = secondRace.get(10, TimeUnit.SECONDS);
+            check("book: simultaneous requests for one slot have exactly one winner",
+                    bothReady && ((firstRaceId > 0) != (secondRaceId > 0)));
+            try (Connection c = DatabaseConnection.open();
+                 PreparedStatement q = c.prepareStatement("SELECT COUNT(*) FROM doctor_appointment "
+                         + "WHERE schedule_id = ? AND appointment_status IN ('CONFIRMED','COMPLETED')")) {
+                q.setLong(1, racedSlotId);
+                try (ResultSet rows = q.executeQuery()) {
+                    rows.next();
+                    check("book: database contains one active booking for the raced slot", rows.getInt(1) == 1);
+                }
+            }
+        } finally {
+            startRace.countDown();
+            racers.shutdownNow();
+        }
         PaymentController payments = new PaymentController();
         String key = BillItem.APPOINTMENT + "-" + booked.getData();
         java.util.List<pulse.common.model.LookupItem> methods = payments.loadMethods().getData();
-        check("payment: methods come from the database", methods != null && methods.size() >= 2);
-        long methodA = methods.get(0).getId();
-        long methodB = methods.get(1).getId();
+        check("payment: methods come from the database, including Cash (demo)", methods != null
+                && methods.stream().anyMatch(m -> PaymentController.CASH_DEMO.equals(m.getName())));
+        Result<pulse.rayan.model.Payment> blankPayment = payments.payItem("", 0, "");
+        check("payment: empty form is rejected without an exception", !blankPayment.isSuccess()
+                && blankPayment.getFieldErrors().containsKey("item") && blankPayment.getFieldErrors().containsKey("method"));
+        long methodA = 0;
+        long methodB = 0;
+        for (LookupItem method : methods) {
+            if (PaymentController.CASH_DEMO.equals(method.getName())) continue;
+            if (methodA == 0) methodA = method.getId();
+            else if (methodB == 0) methodB = method.getId();
+        }
         check("payment: missing method rejected", payments.payItem(key, 0, "03001234567").getFieldErrors().containsKey("method"));
         check("payment: unknown method rejected", payments.payItem(key, 999999, "03001234567").getFieldErrors().containsKey("method"));
         check("payment: demo decline (0000)", payments.payItem(key, methodA, "0300-1230000").getMessage().contains("failed"));
@@ -193,12 +259,33 @@ public final class EndToEndCheck {
         SearchLabTestController labSearch = new SearchLabTestController();
         List<LabTest> tests = labSearch.searchTests("Zz Vitamin", 0, labId, "").getData();
         check("search lab test: found by name + lab", tests.size() == 1);
+        List<LabTest> allAvailableTests = labSearch.searchTests("", 0, 0, "").getData();
+        check("search lab test: all blank filters list available tests", allAvailableTests.stream().anyMatch(t -> t.getId() == tests.get(0).getId()));
+        Result<List<LabTest>> noMatchingTests = labSearch.searchTests("Zz No Such Test " + STAMP, 0, 0, "");
+        check("search lab test: empty results return a clear no-match message", noMatchingTests.isSuccess()
+                && noMatchingTests.getData().isEmpty() && noMatchingTests.getMessage().contains("No lab tests found"));
         check("search lab test: invalid characters rejected", !labSearch.searchTests("<b>", 0, 0, "").isSuccess());
-        check("lab booking: outside hours rejected", labSearch.bookTest(tests.get(0).getId(), tomorrow, LocalTime.of(22, 0)).getFieldErrors().containsKey("time"));
+        check("lab booking: blank date and time show field errors", labSearch.bookTest(tests.get(0).getId(), null, null)
+                .getFieldErrors().containsKey("date") && labSearch.bookTest(tests.get(0).getId(), null, null).getFieldErrors().containsKey("time"));
+        check("lab booking: 07:59 rejected", labSearch.bookTest(tests.get(0).getId(), tomorrow, LocalTime.of(7, 59)).getFieldErrors().containsKey("time"));
+        check("lab booking: 20:00 closing boundary rejected", labSearch.bookTest(tests.get(0).getId(), tomorrow, LocalTime.of(20, 0)).getFieldErrors().containsKey("time"));
+        check("lab booking: after-hours rejected", labSearch.bookTest(tests.get(0).getId(), tomorrow, LocalTime.of(22, 0)).getFieldErrors().containsKey("time"));
+        Result<Long> openingBoundary = labSearch.bookTest(tests.get(0).getId(), tomorrow.plusDays(1), LocalTime.of(8, 0));
+        check("lab booking: 08:00 opening boundary accepted", openingBoundary.isSuccess());
+        if (openingBoundary.isSuccess()) deleteLabBooking(openingBoundary.getData());
+        Result<Long> lastMinute = labSearch.bookTest(tests.get(0).getId(), tomorrow.plusDays(2), LocalTime.of(19, 59));
+        check("lab booking: 19:59 last open minute accepted", lastMinute.isSuccess());
+        if (lastMinute.isSuccess()) deleteLabBooking(lastMinute.getData());
         check("lab booking: time already passed today rejected", !labSearch.bookTest(tests.get(0).getId(), LocalDate.now(), LocalTime.of(8, 0)).isSuccess());
         Result<Long> labBooking = labSearch.bookTest(tests.get(0).getId(), tomorrow, LocalTime.of(9, 0));
         check("lab booking: booked for tomorrow", labBooking.isSuccess());
         check("lab booking: same test same day refused", !labSearch.bookTest(tests.get(0).getId(), tomorrow, LocalTime.of(10, 0)).isSuccess());
+        long cashMethodId = 0;
+        for (LookupItem method : methods) if (PaymentController.CASH_DEMO.equals(method.getName())) cashMethodId = method.getId();
+        Result<pulse.rayan.model.Payment> cashPayment = payments.payItem(BillItem.LAB_TEST + "-" + labBooking.getData(), cashMethodId, "");
+        check("payment: cash demo needs no wallet number and creates a receipt", cashPayment.isSuccess()
+                && cashPayment.getData().getStatus().equals("SUCCESS")
+                && cashPayment.getMessage().contains("demo only"));
         check("home cards patient", new HomeController().loadCards().getData().size() == 4);
 
         // ---------- Technician: upload ----------
@@ -238,6 +325,15 @@ public final class EndToEndCheck {
 
         // ---------- Online Diagnosis ----------
         auth.signIn(doctorEmail, PASS);
+        // Turn this isolated test appointment into a same-day visit so diagnosis can be tested at any time of day.
+        // The production schedule rules remain unchanged; this only adjusts the temporary e2e fixture.
+        try (Connection c = DatabaseConnection.open();
+             PreparedStatement move = c.prepareStatement("UPDATE doctor_schedule SET slot_date = ? WHERE schedule_id = ?")) {
+            move.setDate(1, java.sql.Date.valueOf(LocalDate.now()));
+            move.setLong(2, diagnosisSlot);
+            move.executeUpdate();
+        }
+        Result<Long> bookedToday = diagnosisBooking;
         OnlineDiagnosisController diagnosis = new OnlineDiagnosisController();
         check("diagnosis: online appointments listed", diagnosis.loadMyOnlineAppointments().getData().size() == (bookedToday != null ? 2 : 1));
         check("diagnosis: future day refused", diagnosis.saveConsultation(booked.getData(), true, "headache", "migraine", "", 0, "", "")
@@ -319,5 +415,13 @@ public final class EndToEndCheck {
     private static void check(String name, boolean ok) {
         if (ok) { passed++; System.out.println("  ok    " + name); }
         else { failed++; System.out.println("  FAIL  " + name); }
+    }
+
+    private static void deleteLabBooking(long recordId) throws Exception {
+        try (Connection connection = DatabaseConnection.open();
+             PreparedStatement delete = connection.prepareStatement("DELETE FROM lab_test_record WHERE record_id = ?")) {
+            delete.setLong(1, recordId);
+            delete.executeUpdate();
+        }
     }
 }

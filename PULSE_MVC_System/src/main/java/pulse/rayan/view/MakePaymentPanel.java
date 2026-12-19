@@ -31,20 +31,22 @@ public class MakePaymentPanel extends BasePanel {
     private final JLabel amount = UiFactory.label("Rs. -", Theme.FONT_SECTION, Theme.NAVY);
     private final LookupComboBox method = new LookupComboBox("Select a payment method", false);
     private final JTextField wallet = UiFactory.textField(12);
+    private final JButton pay = UiFactory.primaryButton("Pay now");
     private final JLabel receipt = UiFactory.label("No receipt yet.");
     private final DataTable history = new DataTable("Payment ID", "For", "Method", "Amount (Rs.)", "Status", "Receipt", "Date");
     private final Map<Long, BillItem> unpaid = new HashMap<>();
+    private long requestedAppointmentId;
 
     public MakePaymentPanel() {
         super("Make Payment", "Pay the fee of an appointment or lab test.");
         item.addActionListener(event -> showAmount());
+        method.addActionListener(event -> updatePaymentInputs());
 
         form.addFull(UiFactory.demoBadge("DEMO PAYMENT (no real money is charged)"));
         form.addField("item", "Pay for", true, item, "Only your unpaid items are listed");
         form.addField("amount", "Amount", false, amount, "Taken from the doctor's fee or the test price");
         form.addField("method", "Payment method", true, method, "Managed by the administrator");
-        form.addField("wallet", "Wallet mobile number", true, wallet, "03XX-XXXXXXX (demo: ending in 0000 is declined)");
-        JButton pay = UiFactory.primaryButton("Pay now");
+        form.addField("wallet", "Wallet mobile number", false, wallet, "Required for wallet payments; not needed for Cash (demo)");
         pay.addActionListener(event -> onPayClicked());
         form.addFull(UiFactory.buttonRow(pay));
         receipt.setVerticalAlignment(javax.swing.SwingConstants.TOP);
@@ -68,10 +70,38 @@ public class MakePaymentPanel extends BasePanel {
                 options.add(new LookupItem(index++, b.getDescription()));
             }
             item.setItems(options);
+            selectRequestedAppointment();
             showAmount();
             if (options.isEmpty()) showSuccess("Nothing to pay right now. Book an appointment or a lab test first.");
             loadHistory();
         });
+    }
+
+    /** Called by Book Appointment so the new appointment is preselected for payment. */
+    @Override
+    public void receive(long appointmentId) {
+        requestedAppointmentId = appointmentId;
+    }
+
+    private void selectRequestedAppointment() {
+        if (requestedAppointmentId <= 0) return;
+        for (Map.Entry<Long, BillItem> entry : unpaid.entrySet()) {
+            BillItem candidate = entry.getValue();
+            if (BillItem.APPOINTMENT.equals(candidate.getType()) && candidate.getTargetId() == requestedAppointmentId) {
+                item.selectById(entry.getKey());
+                requestedAppointmentId = 0;
+                return;
+            }
+        }
+    }
+
+    private void updatePaymentInputs() {
+        boolean cashDemo = PaymentController.CASH_DEMO.equals(method.selectedText());
+        form.clearErrors();
+        form.showHint("wallet", cashDemo ? "Not needed for Cash (demo)" : "03XX-XXXXXXX (demo: ending in 0000 is declined)");
+        wallet.setEnabled(!cashDemo);
+        if (cashDemo) wallet.setText("");
+        pay.setText(cashDemo ? "Confirm cash payment" : "Pay now");
     }
 
     private void showAmount() {
@@ -97,11 +127,16 @@ public class MakePaymentPanel extends BasePanel {
         String key = chosen == null ? "" : chosen.getKey();
         long chosenMethod = method.selectedId();
         String walletText = wallet.getText();
-        if (chosen != null && !Popup.confirm(this, "Pay Rs. " + chosen.getAmount().toPlainString() + "?",
-                chosen.getDescription() + ". This is a DEMO payment: no real money is charged.", "Yes, pay now", false)) return;
+        boolean cashDemo = PaymentController.CASH_DEMO.equals(method.selectedText());
+        if (chosen != null && !Popup.confirm(this,
+                cashDemo ? "Confirm cash demo payment" : "Pay Rs. " + chosen.getAmount().toPlainString() + "?",
+                chosen.getDescription() + " for Rs. " + chosen.getAmount().toPlainString() + (cashDemo
+                        ? ". This records a simulated cash payment only; no money is collected."
+                        : ". This is a DEMO wallet payment: no real money is charged."),
+                cashDemo ? "Confirm cash" : "Yes, pay now", false)) return;
         UiTask.run(this, () -> controller.payItem(key, chosenMethod, walletText), result -> {
             form.showErrors(result.getFieldErrors());
-            showOutcome(result, "Payment successful");
+            showOutcome(result, cashDemo ? "Cash payment recorded (demo)" : "Payment successful");
             if (result.isSuccess()) {
                 Payment p = result.getData();
                 receipt.setText("<html><div style='width:240px'><b style='font-size:13px'>Receipt " + p.getReceiptNumber()

@@ -33,8 +33,10 @@ public class DefineSchedulePanel extends BasePanel {
     private final DataTable table = new DataTable("Slot ID", "Date", "Start", "End", "Status");
     private final FormGrid form = new FormGrid(1);
     private final DatePicker date = new DatePicker(LocalDate.now().plusDays(1));
-    private final TimePicker start = new TimePicker(LocalTime.of(9, 0));
-    private final TimePicker end = new TimePicker(LocalTime.of(11, 0));
+    private final TimePicker start = new TimePicker(LocalTime.of(9, 0),
+            ScheduleController.OPENING_TIME, ScheduleController.LAST_START_TIME);
+    private final TimePicker end = new TimePicker(LocalTime.of(11, 0),
+            ScheduleController.EARLIEST_END_TIME, ScheduleController.CLOSING_TIME);
     private final JTextField duration = UiFactory.textField(3);
     private final JLabel preview = UiFactory.hint(" ");
     private final JRadioButton available = UiFactory.radio("Available for booking");
@@ -52,8 +54,8 @@ public class DefineSchedulePanel extends BasePanel {
         JPanel statusRow = UiFactory.optionRow(available, unavailable);
 
         form.addField("date", "Schedule date", true, date, "Today or later, within one year");
-        form.addField("start", "Start time", true, start, "15-minute steps");
-        form.addField("end", "End time", true, end, "After the start time");
+        form.addField("start", "Start time", true, start, "08:00–19:45, in 15-minute steps");
+        form.addField("end", "End time", true, end, "After start; latest end is 20:00");
         form.addField("duration", "Slot duration (minutes)", true, duration, "Any whole number from 10 to 240");
         form.addFull(preview);
         form.addField("status", "Schedule status", true, statusRow, "Unavailable slots are hidden from patients");
@@ -69,14 +71,29 @@ public class DefineSchedulePanel extends BasePanel {
                 UiFactory.card("My schedule", "Select a slot to update or delete it", table),
                 UiFactory.card("Add or change time", null, form) }, 3, 2);
         // Live preview: how many slots the window gives, before the doctor clicks Add.
-        start.addActionListener(event -> updatePreview());
+        start.addActionListener(event -> {
+            updateEndTimeChoices();
+            updatePreview();
+        });
         end.addActionListener(event -> updatePreview());
         duration.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             public void insertUpdate(javax.swing.event.DocumentEvent e) { updatePreview(); }
             public void removeUpdate(javax.swing.event.DocumentEvent e) { updatePreview(); }
             public void changedUpdate(javax.swing.event.DocumentEvent e) { updatePreview(); }
         });
+        updateEndTimeChoices();
         updatePreview();
+    }
+
+    /** Only offer an end time later than the selected start, up to the 20:00 closing time. */
+    private void updateEndTimeChoices() {
+        LocalTime from = start.getTime();
+        if (from == null) return;
+        LocalTime firstEnd = from.plusMinutes(15);
+        if (firstEnd.isBefore(ScheduleController.EARLIEST_END_TIME)) firstEnd = ScheduleController.EARLIEST_END_TIME;
+        if (!firstEnd.isAfter(ScheduleController.CLOSING_TIME)) {
+            end.setTimeRange(firstEnd, ScheduleController.CLOSING_TIME);
+        }
     }
 
     /** Shows "4 slots: 09:00, 09:30, ..." under the duration field while the doctor types. */

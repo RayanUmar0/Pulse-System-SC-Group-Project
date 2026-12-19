@@ -6,4 +6,5 @@ cd "$(dirname "$0")"
 mkdir -p build/e2e-classes
 javac -encoding UTF-8 -cp 'build/classes:lib/mysql-connector-j-26.10.0.jar' -d build/e2e-classes \
   src/test/java/pulse/e2e/EndToEndCheck.java
+java -cp 'build/classes:lib/mysql-connector-j-26.10.0.jar' pulse.common.db.MigrationRunner
 exec java -cp 'build/classes:build/e2e-classes:lib/mysql-connector-j-26.10.0.jar' pulse.e2e.EndToEndCheck

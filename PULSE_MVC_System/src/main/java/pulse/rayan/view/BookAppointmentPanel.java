@@ -12,6 +12,7 @@ import pulse.common.view.BasePanel;
 import pulse.common.view.DataTable;
 import pulse.common.view.FormGrid;
 import pulse.common.view.LookupComboBox;
+import pulse.common.view.Navigator;
 import pulse.common.view.Popup;
 import pulse.common.view.UiTask;
 import pulse.rayan.controller.AppointmentController;
@@ -33,7 +34,9 @@ public class BookAppointmentPanel extends BasePanel {
     private final JRadioButton online = UiFactory.radio("Online");
     private final JRadioButton physical = UiFactory.radio("Physical (clinic visit)");
     private final JTextArea symptoms = UiFactory.textArea(3, 200);
+    private final JButton payNow = UiFactory.secondaryButton("Pay now");
     private long pendingDoctorId = 0;
+    private long bookedAppointmentId = 0;
     private boolean loadingDoctors = false;
 
     public BookAppointmentPanel() {
@@ -55,7 +58,16 @@ public class BookAppointmentPanel extends BasePanel {
         confirmForm.addField("symptoms", "Symptoms / reason", false, symptoms, "Optional, helps the doctor prepare");
         JButton confirm = UiFactory.primaryButton("Confirm appointment");
         confirm.addActionListener(event -> onConfirmClicked());
-        confirmForm.addFull(UiFactory.buttonRow(confirm));
+        payNow.setVisible(false);
+        payNow.addActionListener(event -> {
+            if (bookedAppointmentId > 0) {
+                long appointmentId = bookedAppointmentId;
+                bookedAppointmentId = 0;
+                payNow.setVisible(false);
+                Navigator.open("make-payment", appointmentId);
+            }
+        });
+        confirmForm.addFull(UiFactory.buttonRow(confirm, payNow));
         addSideBySide(new javax.swing.JComponent[] {
                 UiFactory.card("Step 2 - Choose a free slot", "Select one row", slots),
                 UiFactory.card("Step 3 - Confirm", null, confirmForm) }, 3, 2);
@@ -118,8 +130,17 @@ public class BookAppointmentPanel extends BasePanel {
                 + " at " + slots.selectedValue(2) + " (" + type.toLowerCase() + ").", "Yes, book it", false)) return;
         UiTask.run(this, () -> controller.bookSlot(slotId, type, symptomsText), result -> {
             confirmForm.showErrors(result.getFieldErrors());
-            showOutcome(result, "Appointment booked");
-            if (result.isSuccess()) symptoms.setText("");
+            String slotError = result.getFieldErrors().get("slot");
+            if (slotError == null) showOutcome(result, "Appointment booked");
+            else {
+                showError(slotError);
+                Popup.error(this, "Select a free time slot", slotError);
+            }
+            if (result.isSuccess()) {
+                bookedAppointmentId = result.getData();
+                payNow.setVisible(true);
+                symptoms.setText("");
+            }
             loadSlots(false);   // alternate 1: refresh so the remaining free slots are shown
         });
     }

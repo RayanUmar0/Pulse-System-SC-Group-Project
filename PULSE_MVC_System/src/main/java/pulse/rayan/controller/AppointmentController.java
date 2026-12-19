@@ -57,14 +57,14 @@ public class AppointmentController {
     public Result<Long> bookSlot(long slotId, String type, String symptomsText) {
         if (!SessionContext.hasRole(Role.PATIENT)) return Result.fail(SessionContext.NOT_ALLOWED);
         Map<String, String> errors = new LinkedHashMap<>();
-        if (slotId <= 0) return Result.fail("Please select a free time slot in the list.");
+        if (slotId <= 0) errors.put("slot", "Select a free time slot from the list.");
         if (!"ONLINE".equals(type) && !"PHYSICAL".equals(type)) errors.put("type", "Choose Online or Physical.");
         String symptoms = Validator.optionalText(symptomsText, "symptoms", "Symptoms / reason", 200, errors);
         if (!errors.isEmpty()) return Result.invalid(errors);
         try {
             long id = Appointment.book(SessionContext.userId(), slotId, type, symptoms);
             if (id == 0) return Result.fail("This time slot is no longer available. Please choose another slot.");
-            return Result.ok(id, "Appointment #" + id + " confirmed. You can pay the fee from Make Payment.");
+            return Result.ok(id, "Appointment #" + id + " confirmed. Choose Pay now to pay this appointment, or pay later from Make Payment.");
         } catch (SQLException exception) {
             return Result.fail(DbErrors.friendly(exception));
         }

@@ -27,6 +27,11 @@ public class SearchLabTestController {
     public static final LocalTime LAB_OPENS = LocalTime.of(8, 0);
     public static final LocalTime LAB_CLOSES = LocalTime.of(20, 0);
 
+    /** Booking is allowed at opening, but not at closing: 08:00..19:59. */
+    public static boolean isLabBookingTimeAllowed(LocalTime time) {
+        return time != null && !time.isBefore(LAB_OPENS) && time.isBefore(LAB_CLOSES);
+    }
+
     public Result<List<LookupItem>> loadCategories() {
         try { return Result.ok(LookupItem.findActive(LookupList.TEST_CATEGORY), ""); }
         catch (SQLException exception) { return Result.fail(DbErrors.friendly(exception)); }
@@ -67,7 +72,7 @@ public class SearchLabTestController {
         if (testId <= 0) return Result.fail("Select a lab test in the results first.");
         LocalDate date = Validator.requireTodayOrFuture(dateInput, "date", "Test date", errors);
         if (timeInput == null) errors.put("time", "Test time is required.");
-        else if (timeInput.isBefore(LAB_OPENS) || !timeInput.isBefore(LAB_CLOSES)) {
+        else if (!isLabBookingTimeAllowed(timeInput)) {
             // Black box BVA fix: lab 20:00 par band hai, is liye last booking 19:59 (pehle 20:00 bhi accept hota tha)
             errors.put("time", "Laboratories are open from 08:00 to 20:00. Choose a time from 08:00 to 19:59.");
         } else if (date != null && LocalDateTime.of(date, timeInput).isBefore(LocalDateTime.now())) {

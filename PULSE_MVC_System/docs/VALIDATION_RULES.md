@@ -28,7 +28,7 @@ All rules live in `common/validation/Validator.java`. Controllers call them; vie
 | Register | Only Patient or Doctor can self-register; email must be unique |
 | First admin | Only shown and allowed while no active admin exists |
 | Manage accounts | A lab technician must have a laboratory; the last active admin cannot be deactivated or demoted |
-| Define schedule | Slot duration is typed by the doctor: any whole number 10–240 minutes, and the window must divide evenly into it (a live preview shows the slots before saving); no overlap with existing slots; booked slots cannot be edited or deleted |
+| Define schedule | Time choices are limited to 08:00–20:00 in 15-minute increments (end choices must be later than start); slot duration is typed by the doctor: any whole number 10–240 minutes, and the window must divide evenly into it (a live preview shows the slots before saving); no overlap with existing slots; booked slots cannot be edited or deleted |
 | Make appointment | Slot must still be AVAILABLE (locked with `SELECT … FOR UPDATE`), date not in the past; if full, other doctors with free slots are suggested |
 | Cancel appointment | Only before the start time; slot becomes AVAILABLE again; a SUCCESS payment becomes REFUNDED |
 | Search lab test | Lab hours 08:00–20:00; the same test cannot be booked twice for the same day |

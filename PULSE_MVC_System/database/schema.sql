@@ -295,4 +295,5 @@ CREATE TABLE IF NOT EXISTS account_change_log (
 -- a fresh install already contains every change from these migrations
 INSERT IGNORE INTO schema_migration (version) VALUES ('001_lookup_tables.sql');
 INSERT IGNORE INTO schema_migration (version) VALUES ('002_payment_method.sql');
-INSERT IGNORE INTO payment_method (method_name) VALUES ('EasyPaisa (demo)'), ('JazzCash (demo)');
+INSERT IGNORE INTO schema_migration (version) VALUES ('003_cash_demo_payment_method.sql');
+INSERT IGNORE INTO payment_method (method_name) VALUES ('EasyPaisa (demo)'), ('JazzCash (demo)'), ('Cash (demo)');

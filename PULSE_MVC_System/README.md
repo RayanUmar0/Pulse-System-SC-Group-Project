@@ -40,6 +40,8 @@ legacy/src-before-restructure  the previous code, kept for reference
 ./e2e-check.sh    # runs every use case through the controllers; its test rows (named "Zz…") are removed afterwards
 ```
 
+`./test.sh` includes the lab booking time boundaries (07:59, 08:00, 19:59, 20:00). `./e2e-check.sh` applies any pending safe migrations, then exercises blank inputs, no-result searches, cash demo payment and two simultaneous attempts to book the same doctor slot. It creates temporary `e2e-*` users and `Zz…` data and removes them at the end.
+
 ## Dashboard per role
 
 - **Patient:** Search Doctor, Book Appointment, My Appointments, Search Lab Tests, My Lab Results, Make Payment (demo), Consultation History, Disease Information, My Profile
@@ -64,5 +66,6 @@ Every role also has a Home page with live counts from the database.
 | `docs/members/*/README.md`               | each member's use cases in detail                                                                     |
 | `docs/PROJECT_WALKTHROUGH_ROMAN_URDU.md` | the whole project in simple Roman Urdu                                                                |
 | `docs/VIVA_GUIDE_ROMAN_URDU.md`          | viva preparation: workflow, MVC path, SQL files, DB connection, questions                             |
+| `docs/BLACK_BOX_TESTING_GUIDE_ROMAN_URDU.md` | manual black-box testing steps, blank-input cases, boundaries, concurrency and pass/fail recording |
 
 Payments are a **demo**: nothing is sent to a real bank or wallet.

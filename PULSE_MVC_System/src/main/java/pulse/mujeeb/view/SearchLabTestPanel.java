@@ -39,7 +39,7 @@ public class SearchLabTestPanel extends BasePanel {
     private final JLabel details = UiFactory.label("<html><div style='width:250px'>Select a test in the list to see its details and book it.</div></html>");
     private final FormGrid bookForm = new FormGrid(1, 280);
     private final DatePicker date = new DatePicker(LocalDate.now().plusDays(1));
-    private final TimePicker time = new TimePicker(LocalTime.of(9, 0));
+    private final TimePicker time = new TimePicker(LocalTime.of(9, 0), LocalTime.of(8, 0), LocalTime.of(19, 45));
     private final JButton book = UiFactory.primaryButton("Book this test");
     private final DataTable myBookings = new DataTable("ID", "Test", "Laboratory", "Date", "Time", "Status", "Report");
     private final Map<Long, LabTest> shown = new HashMap<>();
